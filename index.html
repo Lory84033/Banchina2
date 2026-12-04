@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="it"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Banchina · la banca della classe</title>
+<style>
+:root{--bg:#f2f5fb;--ink:#13233f;--mut:#64708a;--pri:#2557d6;--ok:#12a77a;--bad:#e0483c;--sun:#ffc83d;--card:#fff;--line:#e1e7f2}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 "Avenir Next","Segoe UI",system-ui,sans-serif}
+header{background:var(--ink);color:#fff;padding:14px 18px;display:flex;justify-content:space-between;align-items:center;gap:10px}
+header b{font-size:1.25rem;letter-spacing:.3px}header b i{font-style:normal;color:var(--sun)}
+header small{opacity:.8}
+nav{display:flex;gap:6px;overflow-x:auto;padding:10px 14px;background:#fff;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+nav button{border:0;background:none;padding:8px 14px;border-radius:99px;font:inherit;color:var(--mut);white-space:nowrap;cursor:pointer}
+nav button.on{background:var(--ink);color:#fff}
+main{max-width:920px;margin:0 auto;padding:18px 14px 60px}
+h2{margin:22px 0 10px;font-size:1.15rem}h2:first-child{margin-top:0}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:12px}
+.bal{background:var(--pri);color:#fff;border:0;padding:22px}.bal .n{font-size:2.6rem;font-weight:700;line-height:1.1}.bal small{opacity:.85}
+.row{display:flex;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid var(--line)}.row:last-child{border:0}
+.pos{color:var(--ok);font-weight:600}.neg{color:var(--bad);font-weight:600}.mut{color:var(--mut);font-size:.88rem}
+label{display:block;font-size:.88rem;color:var(--mut);margin:10px 0 4px}
+input,select,textarea{width:100%;padding:11px 12px;border:1px solid #ccd5e6;border-radius:9px;font:inherit;background:#fff;color:var(--ink)}
+textarea{min-height:76px}
+button.b{background:var(--pri);color:#fff;border:0;padding:11px 18px;border-radius:9px;font:inherit;font-weight:600;cursor:pointer;margin-top:12px}
+button.b.s{background:var(--ok)}button.b.r{background:#fff;color:var(--bad);border:1px solid var(--bad)}button.b.g{background:#fff;color:var(--ink);border:1px solid #ccd5e6}
+button.b.m{padding:7px 12px;margin:0 0 0 4px}button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid var(--sun);outline-offset:1px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px}
+.shop{padding:0;overflow:hidden;margin:0;display:flex;flex-direction:column}.shop img{width:100%;height:150px;object-fit:cover;background:#dde4f3}
+.shop div{padding:12px;display:flex;flex-direction:column;gap:4px;flex:1}.price{font-weight:700;font-size:1.1rem}
+.tag{display:inline-block;background:var(--sun);color:#3a2b00;border-radius:6px;padding:1px 8px;font-size:.8rem;font-weight:600}
+.note{background:#fff8e1;border:1px solid #f3dd93;border-radius:10px;padding:12px;font-size:.92rem}
+#login{max-width:400px;margin:8vh auto;padding:0 14px}#login h1{font-size:2rem;margin:0}#login h1 i{font-style:normal;color:var(--pri)}
+#toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--ink);color:#fff;padding:11px 18px;border-radius:10px;opacity:0;pointer-events:none;transition:opacity .2s;max-width:90vw;z-index:9}#toast.on{opacity:1}
+#pv{max-width:160px;border-radius:10px;margin-top:8px}
+</style></head><body>
+<div id="app"></div><div id="toast"></div>
+<script type="module">
+import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import {getFirestore,doc,setDoc,getDoc,getDocs,collection,onSnapshot,runTransaction,deleteDoc,updateDoc} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+/* ====== IMPOSTAZIONI (modificale qui) ====== */
+const CFG={
+  // il codice segreto admin NON sta qui: sta nelle regole Firestore (regole-firestore.txt)
+  CUR:"Enzi",START:3000,ADMIN_START:500,MAX_PRICE:10000,MAX_ADMINS:2,
+  OGGETTI:"matita, gomma, adesivo, caramella, righello"
+};
+const app=initializeApp({apiKey:"AIzaSyAdfRR1aKnIshGaH5zMGcQOhPQH5Vn7NZw",authDomain:"banchina.firebaseapp.com",projectId:"banchina",storageBucket:"banchina.firebasestorage.app",messagingSenderId:"119695888923",appId:"1:119695888923:web:a28a5838d5e2e850899ebe"});
+const db=getFirestore(app);
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>"&#"+c.charCodeAt(0)+";");
+const fmt=n=>Number(n).toLocaleString("it-IT")+" "+CFG.CUR;
+const ud=n=>doc(db,"users",n),nid=()=>doc(collection(db,"tx"));
+const S={nick:null,tab:"home",users:{},tx:[],shops:[],orders:[],reqs:[],photo:"",pend:false};
+const me=()=>S.users[S.nick]||{balance:0};
+let tt;function toast(m){const t=$("#toast");t.textContent=m;t.className="on";clearTimeout(tt);tt=setTimeout(()=>t.className="",3200)}
+const run=async(f)=>{try{await f()}catch(e){toast(e.message||"Errore")}};
+const val=id=>$("#"+id)?.value.trim()||"";
+const amtOf=id=>{const a=Math.floor(Number(val(id)));if(!(a>0))throw Error("Importo non valido");return a};
+
+/* ====== ACCESSO ====== */
+function loginView(){$("#app").innerHTML=`<div id="login"><h1>Banchina<i>.</i></h1><p class="mut">La banca finta della classe. Scrivi nickname e password: se il nickname esiste entri, se non esiste il conto si crea da solo.</p>
+<div class="card"><label>Nickname</label><input id="n" autocapitalize="off" autocomplete="off"><label>Password (almeno 4 caratteri)</label><input id="p" type="password" autocomplete="off">
+<label>Codice amministratore (solo se te l'ha dato il prof)</label><input id="c" autocomplete="off">
+<button class="b" onclick="A.auth()">Entra</button>
+<p class="mut">Nuovo conto: ${fmt(CFG.START)} di benvenuto.</p></div></div>`}
+async function auth(){await run(async()=>{
+  const nick=val("n").toLowerCase().replace(/[^a-z0-9_]/g,""),pin=val("p"),code=val("c");
+  if(!nick||pin.length<4)throw Error("Serve un nickname e una password di almeno 4 caratteri");
+  const s=await getDoc(ud(nick));
+  if(s.exists()&&s.data().pin!==pin)throw Error("Password sbagliata (questo nickname esiste già)");
+  let admin=s.exists()&&!!s.data().admin;
+  if(code&&!admin){
+    const all=await getDocs(collection(db,"users"));
+    if(all.docs.filter(d=>d.data().admin).length>=CFG.MAX_ADMINS)throw Error("Ci sono già "+CFG.MAX_ADMINS+" amministratori");
+    try{await setDoc(doc(db,"adminClaims",nick),{code})}catch(e){throw Error("Codice amministratore errato")}
+    admin=true;if(s.exists())await updateDoc(ud(nick),{admin:true});
+  }
+  if(!s.exists())await setDoc(ud(nick),{nick,pin,admin,balance:admin?CFG.ADMIN_START:CFG.START,ts:Date.now()});
+  localStorage.setItem("banchina",JSON.stringify({nick,pin}));start(nick)})}
+function start(nick){S.nick=nick;
+  const sub=(c,k,f)=>onSnapshot(collection(db,c),q=>{S[k]=f?f(q):q.docs.map(d=>({id:d.id,...d.data()}));paint()});
+  sub("users","users",q=>Object.fromEntries(q.docs.map(d=>[d.id,d.data()])));sub("tx","tx");sub("shops","shops");sub("orders","orders");sub("requests","reqs")}
+function logout(){localStorage.removeItem("banchina");location.reload()}
+
+/* ====== AZIONI ====== */
+const A={auth,logout,tab:t=>{S.tab=t;S.pend=false;paint(true)},
+ send:()=>run(async()=>{const to=val("to").toLowerCase().replace(/^@/,""),amt=amtOf("am"),note=val("nt");
+  if(to===S.nick)throw Error("Non puoi pagare te stesso");
+  await runTransaction(db,async t=>{const a=await t.get(ud(S.nick)),b=await t.get(ud(to));
+   if(!b.exists())throw Error("Nickname @"+to+" non trovato");if(a.data().balance<amt)throw Error("Saldo insufficiente");
+   t.update(ud(S.nick),{balance:a.data().balance-amt});t.update(ud(to),{balance:b.data().balance+amt});
+   t.set(nid(),{from:S.nick,to,amt,note,type:"bonifico",ts:Date.now()})});
+  toast("Bonifico inviato ✔");S.tab="home";paint(true)}),
+ buy:o=>run(async()=>{const sh=S.shops.find(s=>s.id===o);
+  await runTransaction(db,async t=>{const a=await t.get(ud(S.nick));if(a.data().balance<sh.price)throw Error("Saldo insufficiente");
+   t.update(ud(S.nick),{balance:a.data().balance-sh.price});
+   t.set(doc(collection(db,"orders")),{buyer:S.nick,seller:o,name:sh.name,price:sh.price,status:"held",ts:Date.now()});
+   t.set(nid(),{from:S.nick,to:"",amt:sh.price,note:"Acquisto bloccato: "+sh.name,type:"acquisto",ts:Date.now()})});
+  toast("Comprato! I soldi restano bloccati finché confermi di aver ricevuto");S.tab="orders";paint(true)}),
+ got:id=>run(async()=>{await runTransaction(db,async t=>{const r=doc(db,"orders",id),os=await t.get(r),d=os.data();
+   if(d.status!=="held")throw Error("Già confermato");const s=await t.get(ud(d.seller));
+   t.update(r,{status:"done"});t.update(ud(d.seller),{balance:s.data().balance+d.price});
+   t.set(nid(),{from:"",to:d.seller,amt:d.price,note:"Vendita sbloccata: "+d.name,type:"vendita",ts:Date.now()})});
+  toast("Soldi sbloccati al venditore ✔")}),
+ pic:f=>{if(!f)return;const r=new FileReader();r.onload=()=>{const i=new Image();i.onload=()=>{const c=document.createElement("canvas"),k=Math.min(1,320/Math.max(i.width,i.height));
+  c.width=i.width*k;c.height=i.height*k;c.getContext("2d").drawImage(i,0,0,c.width,c.height);S.photo=c.toDataURL("image/jpeg",.5);$("#pv").src=S.photo;$("#pv").hidden=false};i.src=r.result};r.readAsDataURL(f)},
+ shop:()=>run(async()=>{const name=val("sn"),desc=val("sd"),price=Math.floor(Number(val("sp")));
+  if(!name)throw Error("Dai un nome al tuo negozio");if(!(price>=1&&price<=CFG.MAX_PRICE))throw Error("Il prezzo va da 1 a "+CFG.MAX_PRICE);
+  const old=S.shops.find(s=>s.id===S.nick);const img=S.photo||old?.img||"";
+  await setDoc(doc(db,"shops",S.nick),{owner:S.nick,name,desc,price,img,ts:Date.now()});S.photo="";toast("Negozio salvato ✔")}),
+ delShop:()=>run(async()=>{await deleteDoc(doc(db,"shops",S.nick));toast("Negozio eliminato")}),
+ cash:()=>run(async()=>{const type=val("ct"),amt=amtOf("ca");
+  await runTransaction(db,async t=>{if(type==="prelievo"){const a=await t.get(ud(S.nick));if(a.data().balance<amt)throw Error("Saldo insufficiente");t.update(ud(S.nick),{balance:a.data().balance-amt})}
+   t.set(doc(collection(db,"requests")),{nick:S.nick,type,amt,status:"open",ts:Date.now()})});
+  toast("Richiesta inviata agli amministratori ✔")}),
+ resolve:(id,ok)=>run(async()=>{await runTransaction(db,async t=>{const r=doc(db,"requests",id),rs=await t.get(r),d=rs.data();
+   if(d.status!=="open")throw Error("Già gestita");const u=await t.get(ud(d.nick));
+   const add=(ok&&d.type==="deposito"||!ok&&d.type==="prelievo")?d.amt:0;
+   if(add)t.update(ud(d.nick),{balance:u.data().balance+add});t.update(r,{status:ok?"done":"rejected"});
+   if(ok)t.set(nid(),{from:d.type==="prelievo"?d.nick:"",to:d.type==="deposito"?d.nick:"",amt:d.amt,note:"Contanti: "+d.type,type:d.type,ts:Date.now()})});
+  toast(ok?"Richiesta completata":"Richiesta rifiutata")})};
+window.A=A;
+
+/* ====== VISTE ====== */
+const when=t=>new Date(t).toLocaleString("it-IT",{day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit"});
+const empty=m=>`<p class="mut">${m}</p>`;
+const V={
+ home(){const u=me(),my=S.tx.filter(t=>t.from===S.nick||t.to===S.nick).sort((a,b)=>b.ts-a.ts).slice(0,20);
+  const lock=S.orders.filter(o=>o.buyer===S.nick&&o.status==="held").reduce((s,o)=>s+o.price,0),inc=S.orders.filter(o=>o.seller===S.nick&&o.status==="held").reduce((s,o)=>s+o.price,0);
+  return `<div class="card bal"><small>Il tuo saldo</small><div class="n">${fmt(u.balance)}</div><small>${lock?"Bloccati nei tuoi acquisti: "+fmt(lock)+". ":""}${inc?"In arrivo dalle vendite: "+fmt(inc):""}</small></div>
+  <h2>Ultimi movimenti</h2><div class="card">${my.map(t=>{const p=t.to===S.nick;return `<div class="row"><span>${esc(t.note||t.type)}<br><span class="mut">${t.type==="bonifico"?(p?"da @"+esc(t.from):"a @"+esc(t.to))+" · ":""}${when(t.ts)}</span></span><span class="${p?"pos":"neg"}">${p?"+":"−"}${fmt(t.amt)}</span></div>`}).join("")||empty("Ancora nessun movimento.")}</div>`},
+ send(){return `<h2>Fai un bonifico</h2><div class="card"><label>Nickname di chi riceve</label><input id="to" list="nl" autocomplete="off"><datalist id="nl">${Object.keys(S.users).filter(n=>n!==S.nick).map(n=>`<option value="${esc(n)}">`).join("")}</datalist>
+  <label>Importo (${CFG.CUR})</label><input id="am" type="number" min="1" inputmode="numeric"><label>Messaggio (facoltativo)</label><input id="nt" maxlength="60"><button class="b" onclick="A.send()">Invia bonifico</button></div>`},
+ shops(){return `<h2>Negozi della classe</h2><div class="grid">${S.shops.sort((a,b)=>b.ts-a.ts).map(s=>`<div class="card shop">${s.img?`<img src="${s.img}" alt="">`:`<img alt="">`}<div><b>${esc(s.name)}</b><span class="mut">di @${esc(s.owner)}</span><span>${esc(s.desc)}</span><span class="price">${fmt(s.price)}</span>
+  ${s.owner===S.nick?`<span class="tag">È il tuo negozio</span>`:`<button class="b" onclick="A.buy('${esc(s.id)}')" ${me().balance<s.price?"disabled":""}>Compra</button>`}</div></div>`).join("")}</div>${S.shops.length?"":empty("Nessun negozio ancora. Apri il primo da «Il mio negozio»!")}`},
+ mine(){const s=S.shops.find(x=>x.id===S.nick)||{};
+  return `<h2>Il mio negozio</h2><div class="card"><p class="mut">Un negozio a testa. Le foto vengono ridotte in bassa qualità automaticamente.</p>
+  <label>Nome del negozio / oggetto</label><input id="sn" maxlength="40" value="${esc(s.name)}"><label>Descrizione</label><textarea id="sd" maxlength="200">${esc(s.desc)}</textarea>
+  <label>Prezzo (massimo ${fmt(CFG.MAX_PRICE)})</label><input id="sp" type="number" min="1" max="${CFG.MAX_PRICE}" value="${s.price||""}">
+  <label>Foto</label><input type="file" accept="image/*" onchange="A.pic(this.files[0])"><img id="pv" alt="" ${S.photo||s.img?`src="${S.photo||s.img}"`:"hidden"}>
+  <br><button class="b" onclick="A.shop()">Salva negozio</button>${s.name?` <button class="b r" onclick="A.delShop()">Elimina</button>`:""}</div>`},
+ orders(){const b=S.orders.filter(o=>o.buyer===S.nick).sort((a,c)=>c.ts-a.ts),v=S.orders.filter(o=>o.seller===S.nick).sort((a,c)=>c.ts-a.ts);
+  return `<h2>I miei acquisti</h2><div class="card">${b.map(o=>`<div class="row"><span>${esc(o.name)}<br><span class="mut">da @${esc(o.seller)} · ${fmt(o.price)}</span></span>${o.status==="held"?`<button class="b s m" onclick="A.got('${o.id}')">Ho ricevuto tutto</button>`:`<span class="pos">Completato</span>`}</div>`).join("")||empty("Non hai ancora comprato niente.")}</div>
+  <h2>Le mie vendite</h2><div class="card">${v.map(o=>`<div class="row"><span>${esc(o.name)}<br><span class="mut">a @${esc(o.buyer)} · ${fmt(o.price)}</span></span><span class="${o.status==="held"?"mut":"pos"}">${o.status==="held"?"Soldi bloccati: aspetta la conferma":"Soldi ricevuti"}</span></div>`).join("")||empty("Nessuna vendita.")}</div>`},
+ cash(){const my=S.reqs.filter(r=>r.nick===S.nick).sort((a,b)=>b.ts-a.ts),st={open:"In attesa",done:"Completata",rejected:"Rifiutata"};
+  return `<h2>Soldi cartacei</h2><div class="note">Mandi la richiesta agli amministratori e <b>il giorno dopo a scuola</b> la completano. Si scambiano solo oggettini semplici (${esc(CFG.OGGETTI)}): per un <b>prelievo</b> ricevi l'oggettino, per un <b>deposito</b> lo consegni.</div>
+  <div class="card"><label>Cosa vuoi fare?</label><select id="ct"><option value="prelievo">Prelevare (esce dal conto subito, l'oggettino arriva domani)</option><option value="deposito">Depositare (entra sul conto quando l'admin conferma)</option></select>
+  <label>Importo (${CFG.CUR})</label><input id="ca" type="number" min="1"><button class="b" onclick="A.cash()">Invia richiesta</button></div>
+  <h2>Le mie richieste</h2><div class="card">${my.map(r=>`<div class="row"><span>${r.type} · ${fmt(r.amt)}<br><span class="mut">${when(r.ts)}</span></span><span class="${r.status==="done"?"pos":r.status==="rejected"?"neg":"mut"}">${st[r.status]}</span></div>`).join("")||empty("Nessuna richiesta.")}</div>`},
+ admin(){const o=S.reqs.filter(r=>r.status==="open").sort((a,b)=>a.ts-b.ts);
+  return `<h2>Richieste da gestire</h2><div class="card">${o.map(r=>`<div class="row"><span><b>@${esc(r.nick)}</b> vuole ${r.type==="prelievo"?"prelevare":"depositare"} ${fmt(r.amt)}<br><span class="mut">${r.type==="prelievo"?"Tu consegni l'oggettino":"Lui ti consegna l'oggettino"} · ${when(r.ts)}</span></span><span><button class="b s m" onclick="A.resolve('${r.id}',true)">Fatto</button><button class="b r m" onclick="A.resolve('${r.id}',false)">Rifiuta</button></span></div>`).join("")||empty("Nessuna richiesta in attesa.")}</div>
+  <h2>Conti della classe</h2><div class="card">${Object.values(S.users).sort((a,b)=>a.nick.localeCompare(b.nick)).map(u=>`<div class="row"><span>@${esc(u.nick)} ${u.admin?'<span class="tag">admin</span>':""}</span><span>${fmt(u.balance)}</span></div>`).join("")}</div>`}
+};
+function paint(force){
+  if(!force&&/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName)){S.pend=true;return}
+  S.pend=false;if(!S.users[S.nick]&&!Object.keys(S.users).length)return;
+  const adm=me().admin,tabs=[["home","Home"],["send","Bonifico"],["shops","Negozi"],["mine","Il mio negozio"],["orders","Ordini"],["cash","Contanti"],...(adm?[["admin","Admin"]]:[])];
+  $("#app").innerHTML=`<header><b>Banchina<i>.</i></b><span>@${esc(S.nick)}${adm?" · admin":""} <button class="b g m" onclick="A.logout()">Esci</button></span></header>
+  <nav>${tabs.map(([k,l])=>`<button class="${S.tab===k?"on":""}" onclick="A.tab('${k}')">${l}</button>`).join("")}</nav><main>${V[S.tab]()}</main>`}
+document.addEventListener("focusout",()=>setTimeout(()=>{if(S.pend)paint()},150));
+
+/* ====== AVVIO ====== */
+const saved=JSON.parse(localStorage.getItem("banchina")||"null");
+if(saved){getDoc(ud(saved.nick)).then(s=>s.exists()&&s.data().pin===saved.pin?start(saved.nick):loginView()).catch(loginView)}else loginView();
+</script></body></html>
