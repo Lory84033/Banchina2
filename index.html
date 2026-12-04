@@ -70,15 +70,15 @@ async function auth(){await run(async()=>{
   let admin=s.exists()&&!!s.data().admin;
   if(code&&!admin){
     const all=await getDocs(collection(db,"users"));
-    if(all.docs.filter(d=>d.data().admin).length>=CFG.MAX_ADMINS)throw Error("Ci sono già "+CFG.MAX_ADMINS+" amministratori");
-    try{await setDoc(doc(db,"adminClaims",nick),{code})}catch(e){throw Error("Codice amministratore errato")}
-    admin=true;if(s.exists())await updateDoc(ud(nick),{admin:true});
+    const ad=all.docs.filter(d=>d.data().admin).map(d=>"@"+d.id);if(ad.length>=CFG.MAX_ADMINS)throw Error("Ci sono già "+CFG.MAX_ADMINS+" amministratori: "+ad.join(", "));
+    try{await setDoc(doc(db,"adminClaims",nick),{code})}catch(e){throw Error(e.code==="permission-denied"?"Codice admin errato, oppure le regole Firestore non sono aggiornate":"Errore: "+e.message)}
+    admin=true;if(s.exists())try{await updateDoc(ud(nick),{admin:true})}catch(e){throw Error("Le regole Firestore bloccano la promozione ad admin: ripubblica regole-firestore.txt ("+e.code+")")}
   }
-  if(!s.exists())await setDoc(ud(nick),{nick,pin,admin,balance:admin?CFG.ADMIN_START:CFG.START,ts:Date.now()});
+  if(!s.exists())try{await setDoc(ud(nick),{nick,pin,admin,balance:admin?CFG.ADMIN_START:CFG.START,ts:Date.now()})}catch(e){throw Error("Le regole Firestore bloccano la creazione del conto: ripubblica regole-firestore.txt ("+e.code+")")}
   localStorage.setItem("banchina",JSON.stringify({nick,pin}));start(nick)})}
 function start(nick){S.nick=nick;
-  const sub=(c,k,f)=>onSnapshot(collection(db,c),q=>{S[k]=f?f(q):q.docs.map(d=>({id:d.id,...d.data()}));paint()});
-  sub("users","users",q=>Object.fromEntries(q.docs.map(d=>[d.id,d.data()])));sub("tx","tx");sub("shops","shops");sub("orders","orders");sub("requests","reqs")}
+  const sub=(c,k,f)=>onSnapshot(collection(db,c),q=>{S[k]=f?f(q):q.docs.map(d=>({id:d.id,...d.data()}));paint()},e=>toast("Errore su "+c+": "+e.code));
+  sub("users","users",q=>Object.fromEntries(q.docs.map(d=>[d.id,{nick:d.id,...d.data()}])));sub("tx","tx");sub("shops","shops");sub("orders","orders");sub("requests","reqs")}
 function logout(){localStorage.removeItem("banchina");location.reload()}
 
 /* ====== AZIONI ====== */
@@ -150,12 +150,13 @@ const V={
   return `<h2>Richieste da gestire</h2><div class="card">${o.map(r=>`<div class="row"><span><b>@${esc(r.nick)}</b> vuole ${r.type==="prelievo"?"prelevare":"depositare"} ${fmt(r.amt)}<br><span class="mut">${r.type==="prelievo"?"Tu consegni l'oggettino":"Lui ti consegna l'oggettino"} · ${when(r.ts)}</span></span><span><button class="b s m" onclick="A.resolve('${r.id}',true)">Fatto</button><button class="b r m" onclick="A.resolve('${r.id}',false)">Rifiuta</button></span></div>`).join("")||empty("Nessuna richiesta in attesa.")}</div>
   <h2>Conti della classe</h2><div class="card">${Object.values(S.users).sort((a,b)=>a.nick.localeCompare(b.nick)).map(u=>`<div class="row"><span>@${esc(u.nick)} ${u.admin?'<span class="tag">admin</span>':""}</span><span>${fmt(u.balance)}</span></div>`).join("")}</div>`}
 };
+function view(){try{return V[S.tab]()}catch(e){console.error(e);toast("Errore nella pagina "+S.tab+": "+e.message);return `<p class="mut">Errore: ${esc(e.message)}</p>`}}
 function paint(force){
   if(!force&&/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName)){S.pend=true;return}
   S.pend=false;if(!S.users[S.nick]&&!Object.keys(S.users).length)return;
-  const adm=me().admin,tabs=[["home","Home"],["send","Bonifico"],["shops","Negozi"],["mine","Il mio negozio"],["orders","Ordini"],["cash","Contanti"],...(adm?[["admin","Admin"]]:[])];
+  const adm=me().admin,tabs=[["home","Home"],...(adm?[["admin","Admin"]]:[]),["send","Bonifico"],["shops","Negozi"],["mine","Il mio negozio"],["orders","Ordini"],["cash","Contanti"]];
   $("#app").innerHTML=`<header><b>Banchina<i>.</i></b><span>@${esc(S.nick)}${adm?" · admin":""} <button class="b g m" onclick="A.logout()">Esci</button></span></header>
-  <nav>${tabs.map(([k,l])=>`<button class="${S.tab===k?"on":""}" onclick="A.tab('${k}')">${l}</button>`).join("")}</nav><main>${V[S.tab]()}</main>`}
+  <nav>${tabs.map(([k,l])=>`<button class="${S.tab===k?"on":""}" onclick="A.tab('${k}')">${l}</button>`).join("")}</nav><main>${view()}</main>`}
 document.addEventListener("focusout",()=>setTimeout(()=>{if(S.pend)paint()},150));
 
 /* ====== AVVIO ====== */
